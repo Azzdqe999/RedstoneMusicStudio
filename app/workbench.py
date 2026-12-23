@@ -1,22 +1,17 @@
 """Read-only workbench for studio exports. No generator imports."""
 import csv
-import hashlib
 import json
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
-from uuid import uuid4
 
-from PySide6.QtCore import Qt, QProcess, QTimer, Signal, QPoint
+from PySide6.QtCore import Qt, QTimer, Signal, QPoint
 from PySide6.QtGui import QPixmap, QPainter, QColor
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QVBoxLayout, QPushButton, QLabel,
     QSlider, QFileDialog, QWidget, QLineEdit, QTableWidget, QTableWidgetItem,
     QHeaderView, QAbstractItemView, QTabWidget, QMessageBox, QComboBox, QApplication)
 
 ROOT=Path(__file__).resolve().parents[1]
-CACHE=ROOT/'var'
-TUFF=CACHE/'tuff_dda_render.exe'
-DIGEST='68aa259272f7d0faa7ef187a355d34f81d893382bc8dc21d5663c8bdd2a30ff0'
 import os
 JAR=Path(os.environ['MC_JAR'])
 INSTANCE=JAR.parents[2]
@@ -33,7 +28,7 @@ def localized(key):
     lang=translations()
     return lang.get('item.minecraft.'+key,lang.get('block.minecraft.'+key,key))
 
-def read_grid(path,size):
+def read_grid(path,size,positions=False):
     """Decode the single-region palette and packed longs written by the studio."""
     import gzip
     import io
@@ -71,7 +66,7 @@ def read_grid(path,size):
     if len(regions)!=1:raise ValueError('仅支持本软件的单区域投影')
     region=next(iter(regions.values()))
     dims=[abs(int.from_bytes(region['Size'][axis],'big',signed=True)) for axis in 'xyz']
-    if dims!=size or math.prod(dims)>1000000:raise ValueError('尺寸与报告不符')
+    if (size is not None and dims!=size) or math.prod(dims)>1000000:raise ValueError('尺寸与报告不符')
     pal=region['BlockStatePalette']
     bits=max(2,(len(pal)-1).bit_length())
     words=[x[0] for x in struct.iter_unpack('>Q',region['BlockStates'])]
@@ -79,9 +74,19 @@ def read_grid(path,size):
     words.append(0)
     mask=(1<<bits)-1
     counts=Counter()
+    cells=[]
+    names=[entry['Name'].removeprefix('minecraft:') for entry in pal]
+    w,h,d=dims
     for offset in range(0,math.prod(dims)*bits,bits):
         i,j=divmod(offset,64)
-        counts[((words[i]>>j)|(words[i+1]<<(64-j)))&mask]+=1
+        index=((words[i]>>j)|(words[i+1]<<(64-j)))&mask
+        if positions:
+            if names[index] not in ('air','cave_air','void_air'):
+                row,x=divmod(offset//bits,w)
+                y,z=divmod(row,d)
+                cells.append((x,y,z,names[index]))
+        else:counts[index]+=1
+    if positions:return cells
     return pal,counts
 
 def materials(folder,report):
@@ -128,67 +133,110 @@ def btn(layout,text,fn):
     return b
 
 class Render(QWidget):
+    """Orthographic block diagram using only Qt and the exported palette."""
     ready=Signal(QPixmap)
     failed=Signal(str)
 
     def __init__(self,parent):
         super().__init__(parent)
         self.hide()
-        self.proc=QProcess(self)
-        self.proc.setWorkingDirectory(str(CACHE))
-        self.proc.finished.connect(self.finish)
-        self.proc.errorOccurred.connect(self.error)
-        self.timeout=QTimer(self)
-        self.timeout.setSingleShot(True)
-        self.timeout.timeout.connect(self.proc.kill)
-        self.pending=None
-        self.path=CACHE/('view-'+uuid4().hex+'.png')
-        self.discard=False
+        self.timer=QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.draw)
+        self.key=None
 
-    def request(self,source,size,yaw=45,pitch=-27,cut=None,quality='fast'):
-        args=[str(source),'--jar',str(JAR),'--cpu','--size',size,'--ortho',
-              '--yaw',str(yaw%360),'--pitch',str(pitch),'-q',quality,'-o',str(self.path)]
-        if cut:args.extend(['--slice',cut])
-        self.pending=args
-        if self.proc.state()==QProcess.NotRunning:self.run()
-
-    def run(self):
-        if not self.pending:return
-        args,self.pending=self.pending,None
-        self.discard=False
-        try:
-            if not JAR.is_file():raise ValueError('找不到 26.1.2 游戏资源包')
-            if not TUFF.is_file() or hashlib.sha256(TUFF.read_bytes()).hexdigest()!=DIGEST:
-                raise ValueError('Tuff 渲染器缺失或校验失败')
-            self.path.unlink(missing_ok=True)
-        except (OSError,ValueError) as e:
-            self.failed.emit(str(e))
-            return
-        self.proc.start(str(TUFF),args)
-        self.timeout.start(30000)
-
-    def error(self,reason):
-        if reason==QProcess.FailedToStart:
-            self.timeout.stop()
-            self.failed.emit('Tuff 无法启动，请检查安装目录')
-
-    def finish(self,code,status):
-        self.timeout.stop()
-        self.proc.readAllStandardOutput()
-        info=bytes(self.proc.readAllStandardError()).decode('utf8','replace')
-        pic=QPixmap(str(self.path)) if code==0 and self.path.exists() else QPixmap()
-        self.path.unlink(missing_ok=True)
-        if self.pending:self.run()
-        elif not self.discard:
-            if pic.isNull():self.failed.emit('渲染失败  '+info[-100:])
-            else:self.ready.emit(pic)
+    def request(self,source,size,yaw=45,pitch=-27,cut=None):
+        self.args=source,size,yaw,pitch,cut
+        self.timer.start(0)
 
     def stop(self):
-        self.pending=None
-        self.discard=True
-        if self.proc.state()!=QProcess.NotRunning:
-            self.proc.kill()
-            self.proc.waitForFinished(1500)
+        self.timer.stop()
+
+    def draw(self):
+        source,size,yaw,pitch,cut=self.args
+        try:
+            key=source,source.stat().st_mtime_ns
+            if key!=self.key:
+                self.cells=read_grid(source,None,positions=True)
+                self.key=key
+            image=self.project(*map(int,size.split('x')),yaw,pitch,cut)
+        except (OSError,ValueError,IndexError,TypeError,KeyError) as exc:
+            self.failed.emit('无法读取投影：'+str(exc))
+            return
+        self.ready.emit(image)
+
+    @staticmethod
+    def material(name):
+        colors={'note_block':'#bc663c','redstone_wire':'#f03f39','repeater':'#dbd1bd',
+                'comparator':'#f5ad66','glowstone':'#ffd46d','lantern':'#ffad36',
+                'gold_block':'#efb932','stone':'#909aa7','clay':'#9baace',
+                'dirt':'#77513e','honey_block':'#ec9925','packed_ice':'#739ad9',
+                'lever':'#f64c3b','stone_button':'#a73231','composter':'#865a3c'}
+        if name in colors:return colors[name]
+        for word,color in [('glass','#6aa8c5'),('quartz','#f5efdc'),('deepslate','#545366'),
+                           ('wool','#e7e6dc'),('bone','#dcd1b3'),('oak','#98663d'),
+                           ('spruce','#654a34'),('birch','#d0b679'),('copper','#cc7052')]:
+            if word in name:return color
+        return '#a09a94'
+
+    def project(self,width,height,yaw,pitch,cut):
+        import math
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QPolygonF,QPen
+        a,b=math.radians(yaw),math.radians(-pitch)
+        c,s=math.cos(a),math.sin(a)
+        cb,sb=math.cos(b),math.sin(b)
+        limits=[int(x) for x in cut.split(':')] if cut else [0,1000000]
+        points=[]
+        for x,y,z,k in self.cells:
+            if limits[0]<=y<=limits[-1]:
+                t=x*s+z*c
+                points.append((t*cb+y*sb,x*c-z*s,t*sb-y*cb,k))
+        image=QPixmap(width,height)
+        image.fill(QColor('#121720'))
+        if not points:return image
+        points.sort()
+        low=min(p[1] for p in points)
+        high=max(p[1] for p in points)
+        top=min(p[2] for p in points)
+        bottom=max(p[2] for p in points)
+        scale=min(width/(high-low+2.6),height/(bottom-top+2.6))
+        cx=(width-scale*(low+high))/2
+        cy=(height-scale*(top+bottom))/2
+        radius=math.ceil(scale)+3
+        cache={}
+        def sprite(k):
+            base=QColor(self.material(k))
+            size=2*radius
+            tile=QPixmap(size,size)
+            tile.fill(Qt.transparent)
+            pen=QPainter(tile)
+            pen.setRenderHint(QPainter.Antialiasing)
+            pen.setPen(QPen(base.darker(175),0.65))
+            def at(x,y,z):
+                return QPointF(radius+(x*c-z*s)*scale,radius+((x*s+z*c)*sb-y*cb)*scale)
+            def face(corners,color):
+                pen.setBrush(color)
+                pen.drawPolygon(QPolygonF([at(*xyz) for xyz in corners]))
+            h=-.42 if k=='redstone_wire' else -.26 if k in ('repeater','comparator') else 0 if k.endswith('_slab') else .5
+            dx=.5 if s>=0 else -.5
+            dz=.5 if c>=0 else -.5
+            face([(dx,-.5,-.5),(dx,-.5,.5),(dx,h,.5),(dx,h,-.5)],base.darker(145))
+            face([(-.5,-.5,dz),(.5,-.5,dz),(.5,h,dz),(-.5,h,dz)],base.darker(117))
+            roof=h if sb>=0 else -.5
+            face([(-.5,roof,-.5),(.5,roof,-.5),(.5,roof,.5),(-.5,roof,.5)],base.lighter(116))
+            if k in ('repeater','comparator','note_block'):
+                pen.setPen(Qt.NoPen)
+                color=QColor('#7f331d' if k=='note_block' else '#cf3027')
+                face([(-.26,roof,-.2),(.26,roof,-.2),(.26,roof,.2),(-.26,roof,.2)],color)
+            pen.end()
+            return tile
+        painter=QPainter(image)
+        for _,u,v,k in points:
+            if k not in cache:cache[k]=sprite(k)
+            painter.drawPixmap(round(cx+scale*u)-radius,round(cy+scale*v)-radius,cache[k])
+        painter.end()
+        return image
 
 class Canvas(QWidget):
     rotate=Signal(int,int)
@@ -347,7 +395,7 @@ class Inspector(QDialog):
         self.canvas.pic=pic
         self.canvas.update()
         self.save.setEnabled(True)
-        self.note.setText(f'方位 {self.yaw}°    俯仰 {self.pitch}°     ·     左键旋转     滚轮缩放     右键平移     双击恢复缩放     ·     Tuff CPU')
+        self.note.setText(f'方位 {self.yaw}°    俯仰 {self.pitch}°     ·     左键旋转     滚轮缩放     右键平移     双击恢复缩放     ·     内置方块视图')
 
     def png(self):
         path,_=QFileDialog.getSaveFileName(self,'保存当前角度与切片',str(self.source.with_suffix('.png')),'PNG (*.png)')

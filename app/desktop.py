@@ -323,7 +323,7 @@ class Window(QWidget):
 
     def thumbnail(self,pic):
         self.pic.setPixmap(pic.scaled(300 if self.compact else 380,150 if self.compact else 190,Qt.KeepAspectRatio,Qt.SmoothTransformation))
-        self.caption.setText(STYLES.get(self.data.get('style'),'投影')+'  ·  实际渲染')
+        self.caption.setText(STYLES.get(self.data.get('style'),'投影')+'  ·  投影结构')
 
     def browse(self):
         f,_=QFileDialog.getOpenFileName(self,'选择音乐',self.cfg.value('last',''),'音乐文件 (*.mp3 *.mid *.midi *.wav *.json)')
@@ -410,7 +410,7 @@ class Window(QWidget):
         self.supplies.setEnabled(available)
         if available:
             self.pic.setText('正在渲染实际投影…')
-            self.caption.setText('Tuff  ·  CPU')
+            self.caption.setText('内置方块视图')
             self.renderer.request(folder/data['schematic'],'840x520')
         self.short(self.title,Path(data['schematic']).stem if data else self.cfg.value('title/'+folder.name,folder.name))
         if data:

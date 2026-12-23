@@ -2,12 +2,15 @@
 
 在 Windows 上将 MIDI、MP3 或 WAV 转换为 **Minecraft Java 26.1.2** 原版音符盒投影。生成过程在本地运行。可选原木、石英或深板岩控制室，以及整曲循环电路。
 
-## 快速开始
+## 快速开始 · Windows x64
 
-1. 下载 [Releases](https://github.com/Azzdqe999/RedstoneMusicStudio/releases) 中的源码包，解压到可写目录，建议使用较短路径。请勿直接在压缩包中启动。
-2. 准备 Windows x64、[Python 3.12 x64](https://www.python.org/downloads/windows/)（含 py 启动器）、[JDK 25](https://adoptium.net/)、[Node.js 24](https://nodejs.org/) 和 [FFmpeg](https://ffmpeg.org/download.html)。使用自己的 Minecraft Java 26.1.2，先启动一次客户端以下载资源和依赖。
-3. 双击 `setup.cmd` 创建本地虚拟环境并安装 NumPy 和 PySide6。以后直接运行 `start.cmd`。首次启动可选择是否下载 [Tuff v1.0.0](https://github.com/Melationin/Tuff-DDA-Renderer/releases/tag/v1.0.0) 渲染器，程序校验下载文件的 SHA-256。
-4. 未自动检测到环境时，按提示选择游戏客户端 JAR、JDK 中的 javac.exe、node.exe、ffmpeg.exe。更换路径时运行 `start.cmd --configure`。如果先前跳过 Tuff，可删除本机的 `var/skip-renderer` 再次启动。
+1. 用自己的 Minecraft Java 26.1.2 启动一次游戏，确认资源已下载。
+2. 在 [Releases](https://github.com/Azzdqe999/RedstoneMusicStudio/releases/latest) 下载 Windows ZIP，完整解压到较短的可写目录。
+3. 双击 **start.cmd**。第一次联网准备约 500 MB 依赖，请等窗口完成，建议预留 2 GB 空间。之后可以离线启动。
+
+不需要管理员权限或手动安装 Python、Java、Node.js、FFmpeg。依赖只写入本目录，版本和 SHA-256 记录在 [packages.json](packages.json)。首次启动连接 Python.org、PyPI 文件服务、Node.js 及 Adoptium GitHub Releases。安装失败时检查网络，再次双击 start.cmd 即可重试。删除 runtime 目录可重建环境。
+
+如未自动识别游戏，选择 .minecraft 或版本目录。更换游戏时，在解压目录运行 `start.cmd --configure`。环境准备完毕后，整个文件夹可在自己的 Windows x64 电脑之间复制，记得避免复制不需要的作品及个人设置。
 
 ### 游戏目录
 
@@ -24,4 +27,6 @@
 
 混音音频的自动转谱可能产生误差，推荐优先使用 MIDI。公开版使用通用转谱，不附带任何歌曲或指定曲目的专用乐谱。投影单边最长 50 格，部分高密度或过长作品可能无法布局。验证针对服务端音符事件，试听为离线渲染。请在游戏中确认实际听感。
 
-此仓库不包含 Minecraft 客户端、游戏素材、商业歌曲或第三方可执行文件。Tuff 通过独立命令行调用，使用 CPU 后端。第三方软件的授权及使用条件请参见各自项目。
+此仓库不含游戏客户端、游戏素材、歌曲或预装的第三方二进制文件。三维预览由 Qt 直接读取投影绘制，以简化方块表现结构和线路，材质与非完整方块形状不等同于游戏实景。无需外部渲染器。
+
+运行环境来自 [Python](https://www.python.org/)、[NumPy](https://numpy.org/)、[Qt for Python](https://www.qt.io/qt-for-python)、[Node.js](https://nodejs.org/)、[Eclipse Temurin](https://adoptium.net/) 和 [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg)。使用和分发第三方组件请遵循各自许可证。
