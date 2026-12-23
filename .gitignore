@@ -1,0 +1,11 @@
+/.venv/
+/exports/
+/var/
+/runtime/
+__pycache__/
+*.pyc
+*.log
+*.litematic
+*.mp3
+*.wav
+*.mid
